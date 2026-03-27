@@ -8,7 +8,8 @@ public enum BaseType implements Fragment {
     BOOLEAN("i1", 1),
     CHAR("i8", 8),
     INT("i32", 32),
-    FLOAT("double", 64);
+    FLOAT("double", 64),
+    STRUCT("", 0);
 
     private final String irDefinition;
     private final int size;

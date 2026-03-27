@@ -10,11 +10,15 @@ import ifsc.compiladores.projeto.LLVM.translator.scopeManager.SingleUseVariables
 public class ConversionCreator {
     
     public static ReturnableFragmentBlock convert(SingleUseVariablesManager singleUseVariablesManager, Variable src, Type destType) {
-        if (src.type().getBaseType() == destType.getBaseType()) {
+        if (src.type().getText().equals(destType.getText())) {
             ReturnableFragmentBlock withoutConvertionBlock = new ReturnableFragmentBlock();
             withoutConvertionBlock.setReturnVariable(src);
             
             return withoutConvertionBlock;
+        }
+        
+        if (src.type().isStructType() || destType.isStructType()) {
+            throw new IllegalStateException("Conversão entre structs e outros tipos não é suportada.");
         }
         
         ConversionType conversionType;
@@ -51,12 +55,16 @@ public class ConversionCreator {
     }
     
     public static NormalizedVariablesReturnableFragmentBlock normalize(SingleUseVariablesManager singleUseVariablesManager, Variable v1, Variable v2) {
-        if (v1.type().getBaseType() == v2.type().getBaseType()) {
+        if (v1.type().getText().equals(v2.type().getText())) {
            return new NormalizedVariablesReturnableFragmentBlock(
                    new FragmentBlock(),
                    v1,
                    v2
            );
+        }
+        
+        if (v1.type().isStructType() || v2.type().isStructType()) {
+            throw new IllegalStateException("Não é possível normalizar expressões com struct.");
         }
 
         if (v1.type().getBaseType().getSize() > v2.type().getBaseType().getSize()) {

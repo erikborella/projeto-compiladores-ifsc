@@ -30,6 +30,8 @@ import ifsc.compiladores.projeto.LLVM.translator.definitions.io.ScanfDeclaration
 import ifsc.compiladores.projeto.LLVM.translator.definitions.jumps.ConditionalJump;
 import ifsc.compiladores.projeto.LLVM.translator.definitions.jumps.UnconditionalJump;
 import ifsc.compiladores.projeto.LLVM.translator.definitions.types.BaseType;
+import ifsc.compiladores.projeto.LLVM.translator.definitions.types.StructDefinition;
+import ifsc.compiladores.projeto.LLVM.translator.definitions.types.StructField;
 import ifsc.compiladores.projeto.LLVM.translator.definitions.types.Type;
 import ifsc.compiladores.projeto.LLVM.translator.scopeManager.LabelManager;
 import ifsc.compiladores.projeto.LLVM.translator.scopeManager.ScopeManager;
@@ -44,6 +46,9 @@ import org.antlr.v4.runtime.tree.TerminalNodeImpl;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.OptionalInt;
 import java.util.stream.Collectors;
 import org.antlr.v4.runtime.ParserRuleContext;
 
@@ -55,6 +60,7 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
     
     private final StringManager stringManager;
     private final LLVMStringCreator stringCreator;
+    private final LinkedHashMap<String, StructDefinition> structDefinitions;
 
     public LLVMIRGeneratorVisitor() {
         this.scopeManager = new ScopeManager();
@@ -63,6 +69,7 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
         
         this.stringManager = new StringManager();
         this.stringCreator = new LLVMStringCreator(this.stringManager);
+        this.structDefinitions = new LinkedHashMap<>();
 
         LLVMIRShortCircuitCreator.reinitialize();
     }
@@ -70,6 +77,9 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
     @Override
     public Fragment visitPrograma(ParserGrammar.ProgramaContext ctx) {
         FragmentBlock program = new FragmentBlock();
+
+        declareStructDefinitions(ctx);
+        program.addAll(this.structDefinitions.values());
 
         declareFunctions(ctx);
         
@@ -85,6 +95,39 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
         program.add(new ScanfDeclaration());
         
         return program;
+    }
+    
+    private void declareStructDefinitions(ParserGrammar.ProgramaContext ctx) {
+        for (ParserGrammar.DecstructContext decstructContext : ctx.decstruct()) {
+            String structName = decstructContext.ID().getText();
+
+            if (this.structDefinitions.containsKey(structName)) {
+                throw new IllegalStateException(String.format("Já existe uma struct com o nome %s declarada.", structName));
+            }
+
+            this.structDefinitions.put(structName, new StructDefinition(structName, new ArrayList<>()));
+        }
+
+        for (ParserGrammar.DecstructContext decstructContext : ctx.decstruct()) {
+            String structName = decstructContext.ID().getText();
+            StructDefinition structDefinition = this.structDefinitions.get(structName);
+            HashSet<String> usedFieldNames = new HashSet<>();
+
+            for (ParserGrammar.DecvariavelContext decvariavelContext : decstructContext.decvariavel()) {
+                Type fieldType = visitTipo(decvariavelContext.tipo());
+
+                for (var idNode : decvariavelContext.ID()) {
+                    String fieldName = idNode.getText();
+
+                    if (usedFieldNames.contains(fieldName)) {
+                        throw new IllegalStateException(String.format("Campo %s duplicado na struct %s.", fieldName, structName));
+                    }
+
+                    usedFieldNames.add(fieldName);
+                    structDefinition.getFields().add(new StructField(fieldName, fieldType));
+                }
+            }
+        }
     }
     
     private void declareFunctions(ParserGrammar.ProgramaContext ctx) {
@@ -1020,6 +1063,11 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
         
         ReturnableFragmentBlock idAccess = (ReturnableFragmentBlock) visit(ctx.acesso_id());
         term.getFragmentBlock().addAll(idAccess.getFragmentBlock());
+
+        Type accessedType = idAccess.getReturnVariable().type().getNewDeferencePointerOfThis();
+        if (accessedType.isStructType()) {
+            throw new IllegalStateException("Não é permitido usar uma struct inteira em uma expressão.");
+        }
        
         Load idLoad = new Load(
                 this.singleUseVariablesManager.getNewVariableName(), 
@@ -1125,7 +1173,20 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
 
     @Override
     public Type visitTipo(ParserGrammar.TipoContext ctx) {
-        BaseType baseType = visitTipobase(ctx.tipobase());
+        Type baseType;
+        if (ctx.tipobase().tipo_struct() != null) {
+            String structName = ctx.tipobase().tipo_struct().ID().getText();
+
+            if (!this.structDefinitions.containsKey(structName)) {
+                throw new IllegalStateException(String.format("Struct %s não está declarada.", structName));
+            }
+
+            baseType = Type.struct(structName);
+        }
+        else {
+            baseType = new Type(visitTipobase(ctx.tipobase()));
+        }
+
         ArrayList<Integer> dimensions = new ArrayList<>();
 
         for (ParserGrammar.DimensaoContext dimensaoContext : ctx.dimensao()) {
@@ -1133,10 +1194,11 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
             dimensions.add(dimension);
         }
 
-        if (!dimensions.isEmpty())
-            return new Type(baseType, 1, dimensions);
+        if (!dimensions.isEmpty()) {
+            return new Type(baseType.getBaseType(), baseType.getStructName(), 1, dimensions);
+        }
 
-        return new Type(baseType);
+        return baseType;
     }
 
     @Override
@@ -1146,69 +1208,81 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
             case ParserGrammar.TIPO_BOOLEAN -> BaseType.BOOLEAN;
             case ParserGrammar.TIPO_FLOAT -> BaseType.FLOAT;
             case ParserGrammar.TIPO_CHAR -> BaseType.CHAR;
+            case ParserGrammar.STRUCT -> BaseType.STRUCT;
             default -> throw new IllegalStateException("Invalid type");
         };
     }
 
     @Override
-    public ReturnableFragmentBlock visitAcessoId(ParserGrammar.AcessoIdContext ctx) {
+    public ReturnableFragmentBlock visitAcesso_id(ParserGrammar.Acesso_idContext ctx) {
+        ReturnableFragmentBlock access = new ReturnableFragmentBlock();
+
         String id = ctx.ID().getText();
-        
         if (!this.scopeManager.isVariableDeclared(id)) {
-            throw new IllegalStateException(String.format("Variavel %s não está declarada",
-                    id));
+            throw new IllegalStateException(String.format("Variavel %s não está declarada", id));
         }
-        
-        Variable idVariable = this.scopeManager.getDeclaredVariable(id);
-        
-        ReturnableFragmentBlock idAccess = new ReturnableFragmentBlock();        
-        idAccess.setReturnVariable(idVariable);
-        
-        return idAccess;
-    }
 
-    @Override
-    public ReturnableFragmentBlock visitAcessoIdArray(ParserGrammar.AcessoIdArrayContext ctx) {
-        ReturnableFragmentBlock arrayAccess = new ReturnableFragmentBlock();
-        
-        String id = ctx.ID().getText();
-        
-        if (!this.scopeManager.isVariableDeclared(id)) {
-            throw new IllegalStateException(String.format("Variavel %s não está declarada",
-                    id));
+        Variable currentVariable = this.scopeManager.getDeclaredVariable(id);
+
+        for (ParserGrammar.Acesso_id_sufixoContext sufixoContext : ctx.acesso_id_sufixo()) {
+            if (!sufixoContext.dimensao2().isEmpty()) {
+                ArrayList<Variable> indexes = new ArrayList<>();
+                for (ParserGrammar.Dimensao2Context dimensao2Context : sufixoContext.dimensao2()) {
+                    ReturnableFragmentBlock dimensionExpression = visitExpr_aditiva(dimensao2Context.expr_aditiva());
+                    access.getFragmentBlock().addAll(dimensionExpression.getFragmentBlock());
+                    indexes.add(dimensionExpression.getReturnVariable());
+                }
+
+                Variable arrayPointerVariable = currentVariable;
+
+                Type currentPointeeType = currentVariable.type().getNewDeferencePointerOfThis();
+                if (currentPointeeType.getPointerCount() > 0 && currentPointeeType.isArrayType()) {
+                    Load arrayLoad = new Load(this.singleUseVariablesManager.getNewVariableName(), currentVariable);
+                    access.getFragmentBlock().add(arrayLoad);
+                    arrayPointerVariable = arrayLoad.getReturnVariable();
+                }
+
+                if (!arrayPointerVariable.type().getNewDeferencePointerOfThis().isArrayType()) {
+                    throw new IllegalStateException(String.format("Variável %s não pode ser indexada como array.", id));
+                }
+
+                Type returnType = arrayPointerVariable.type().getNewDeferenceArrayOfThis(indexes.size());
+                Variable returnVariable = this.singleUseVariablesManager.getNewVariableOfType(returnType);
+
+                GetElementPtr arrayElementPtr = new GetElementPtr(returnVariable, arrayPointerVariable, indexes);
+                access.getFragmentBlock().add(arrayElementPtr);
+
+                currentVariable = returnVariable;
+                continue;
+            }
+
+            String fieldName = sufixoContext.ID().getText();
+            Type structType = currentVariable.type().getNewDeferencePointerOfThis();
+
+            if (!structType.isStructType()) {
+                throw new IllegalStateException(String.format("Variável %s não é uma struct.", currentVariable.name()));
+            }
+
+            StructDefinition structDefinition = this.structDefinitions.get(structType.getStructName());
+            OptionalInt fieldIndexResult = structDefinition.getFieldIndex(fieldName);
+
+            if (fieldIndexResult.isEmpty()) {
+                throw new IllegalStateException(String.format("Campo %s não existe na struct %s.", fieldName, structDefinition.getName()));
+            }
+
+            StructField field = structDefinition.getField(fieldName);
+            Variable fieldPointer = this.singleUseVariablesManager.getNewVariableOfType(field.type().getNewReferencePointerToThis());
+
+            ArrayList<Variable> indexes = new ArrayList<>();
+            indexes.add(Variable.asConstant(new Type(BaseType.INT), String.valueOf(fieldIndexResult.getAsInt())));
+
+            GetElementPtr fieldGetElementPtr = new GetElementPtr(fieldPointer, currentVariable, indexes);
+            access.getFragmentBlock().add(fieldGetElementPtr);
+            currentVariable = fieldPointer;
         }
-        
-        Variable idVariable = this.scopeManager.getDeclaredVariable(id);
-        
-        Load arrayLoad = new Load(this.singleUseVariablesManager.getNewVariableName(), idVariable);
-        arrayAccess.getFragmentBlock().add(arrayLoad);
-        
-        ArrayList<Variable> indexes = new ArrayList<>();
-        
-        for (ParserGrammar.Dimensao2Context dimensao2Context : ctx.dimensao2()) {
-            ReturnableFragmentBlock dimensionExpression = visitExpr_aditiva(dimensao2Context.expr_aditiva());
-            arrayAccess.getFragmentBlock().addAll(dimensionExpression.getFragmentBlock());
 
-            indexes.add(dimensionExpression.getReturnVariable());
-        }
-        
-        Type returnType = arrayLoad.getReturnVariable()
-                .type()
-                .getNewDeferenceArrayOfThis(indexes.size());
-        
-        Variable returnVariable = this.singleUseVariablesManager.getNewVariableOfType(returnType);
-        GetElementPtr arrayElementPtr = new GetElementPtr(
-                returnVariable, 
-                arrayLoad.getReturnVariable(), 
-                indexes
-        );
-        
-        arrayElementPtr.getText();
-        
-        arrayAccess.getFragmentBlock().add(arrayElementPtr);
-        arrayAccess.setReturnVariable(returnVariable);
-
-        return arrayAccess;
+        access.setReturnVariable(currentVariable);
+        return access;
     }
     
     
