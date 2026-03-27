@@ -6,7 +6,11 @@ options { tokenVocab=LexerGrammar; }
 }
 
 programa
-    : (decfuncao)* principal
+    : (decstruct)* (decfuncao)* principal
+    ;
+
+decstruct
+    : STRUCT ID CHAVE_ABRE (decvariavel)* CHAVE_FECHA PONTO_VIRGULA
     ;
 
 decfuncao
@@ -27,6 +31,11 @@ tipobase
     | TIPO_FLOAT
     | TIPO_INT
     | TIPO_BOOLEAN
+    | tipo_struct
+    ;
+
+tipo_struct
+    : STRUCT ID
     ;
 
 dimensao
@@ -200,6 +209,10 @@ constante
     ;
     
 acesso_id
-    : ID                #AcessoId
-    | ID (dimensao2)+   #AcessoIdArray
+    : ID (acesso_id_sufixo)*
+    ;
+
+acesso_id_sufixo
+    : (dimensao2)+
+    | PONTO ID
     ;

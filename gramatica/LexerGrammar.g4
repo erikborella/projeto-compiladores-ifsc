@@ -11,6 +11,7 @@ FOR : 'for' ;
 FUNC : 'func' ;
 RETURN : 'return';
 INPUT : 'input';
+STRUCT : 'struct';
 
 TIPO_VOID : 'void' ;
 TIPO_CHAR : 'char' ;
@@ -20,6 +21,7 @@ TIPO_BOOLEAN : 'boolean' ;
 
 VIRGULA : ',' ;
 PONTO_VIRGULA : ';' ;
+PONTO : '.';
 
 PARENTESE_ABRE : '(';
 PARENTESE_FECHA : ')';
