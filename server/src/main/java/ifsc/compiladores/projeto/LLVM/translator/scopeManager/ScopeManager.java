@@ -2,27 +2,47 @@ package ifsc.compiladores.projeto.LLVM.translator.scopeManager;
 
 import ifsc.compiladores.projeto.LLVM.translator.definitions.Variable;
 import ifsc.compiladores.projeto.LLVM.translator.definitions.functions.Function;
+import ifsc.compiladores.projeto.LLVM.translator.definitions.types.StructDefinition;
 import ifsc.compiladores.projeto.LLVM.translator.definitions.types.Type;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Stack;
 
 public class ScopeManager {
 
     private final Stack<Scope> scopeStack;
     private final HashMap<String, Function> declaredFunctions;
+    private final LinkedHashMap<String, StructDefinition> declaredStructs;
     
     private HashMap<String, Integer> declaredVariablesTable;
 
     public ScopeManager() {
         this.scopeStack = new Stack<>();
         this.declaredFunctions = new HashMap<>();
+        this.declaredStructs = new LinkedHashMap<>();
     }
 
     public void declareFunction(Function function) {
         String functionName = function.getName();
 
         this.declaredFunctions.put(functionName, function);
+    }
+    
+    public void declareStruct(StructDefinition structDefinition) {
+        this.declaredStructs.put(structDefinition.getName(), structDefinition);
+    }
+
+    public boolean isStructDeclared(String structName) {
+        return this.declaredStructs.containsKey(structName);
+    }
+
+    public StructDefinition getDeclaredStruct(String structName) {
+        return this.declaredStructs.get(structName);
+    }
+
+    public LinkedHashMap<String, StructDefinition> getDeclaredStructs() {
+        return this.declaredStructs;
     }
 
     public boolean isFunctionDeclared(String functionName) {

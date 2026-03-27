@@ -47,7 +47,6 @@ import org.antlr.v4.runtime.tree.TerminalNodeImpl;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.OptionalInt;
 import java.util.stream.Collectors;
 import org.antlr.v4.runtime.ParserRuleContext;
@@ -60,7 +59,6 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
     
     private final StringManager stringManager;
     private final LLVMStringCreator stringCreator;
-    private final LinkedHashMap<String, StructDefinition> structDefinitions;
 
     public LLVMIRGeneratorVisitor() {
         this.scopeManager = new ScopeManager();
@@ -69,7 +67,6 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
         
         this.stringManager = new StringManager();
         this.stringCreator = new LLVMStringCreator(this.stringManager);
-        this.structDefinitions = new LinkedHashMap<>();
 
         LLVMIRShortCircuitCreator.reinitialize();
     }
@@ -79,7 +76,7 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
         FragmentBlock program = new FragmentBlock();
 
         declareStructDefinitions(ctx);
-        program.addAll(this.structDefinitions.values());
+        program.addAll(this.scopeManager.getDeclaredStructs().values());
 
         declareFunctions(ctx);
         
@@ -101,16 +98,16 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
         for (ParserGrammar.DecstructContext decstructContext : ctx.decstruct()) {
             String structName = decstructContext.ID().getText();
 
-            if (this.structDefinitions.containsKey(structName)) {
+            if (this.scopeManager.isStructDeclared(structName)) {
                 throw new IllegalStateException(String.format("Já existe uma struct com o nome %s declarada.", structName));
             }
 
-            this.structDefinitions.put(structName, new StructDefinition(structName, new ArrayList<>()));
+            this.scopeManager.declareStruct(new StructDefinition(structName, new ArrayList<>()));
         }
 
         for (ParserGrammar.DecstructContext decstructContext : ctx.decstruct()) {
             String structName = decstructContext.ID().getText();
-            StructDefinition structDefinition = this.structDefinitions.get(structName);
+            StructDefinition structDefinition = this.scopeManager.getDeclaredStruct(structName);
             HashSet<String> usedFieldNames = new HashSet<>();
 
             for (ParserGrammar.DecvariavelContext decvariavelContext : decstructContext.decvariavel()) {
@@ -1177,7 +1174,7 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
         if (ctx.tipobase().tipo_struct() != null) {
             String structName = ctx.tipobase().tipo_struct().ID().getText();
 
-            if (!this.structDefinitions.containsKey(structName)) {
+            if (!this.scopeManager.isStructDeclared(structName)) {
                 throw new IllegalStateException(String.format("Struct %s não está declarada.", structName));
             }
 
@@ -1263,7 +1260,7 @@ public class LLVMIRGeneratorVisitor extends ParserGrammarBaseVisitor<Fragment> {
                 throw new IllegalStateException(String.format("Variável %s não é uma struct.", currentVariable.name()));
             }
 
-            StructDefinition structDefinition = this.structDefinitions.get(structType.getStructName());
+            StructDefinition structDefinition = this.scopeManager.getDeclaredStruct(structType.getStructName());
             OptionalInt fieldIndexResult = structDefinition.getFieldIndex(fieldName);
 
             if (fieldIndexResult.isEmpty()) {
